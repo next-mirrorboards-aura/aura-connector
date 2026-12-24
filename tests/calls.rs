@@ -118,6 +118,11 @@ async fn a_call_of_another_shape_is_refused_before_anything_else() {
             "request",
         ),
         (
+            "trailers",
+            call("files", "Trailer: Aura-More\r\n"),
+            "request",
+        ),
+        (
             "no connection",
             good.replace("Aura-Connection: files\r\n", ""),
             "request",
