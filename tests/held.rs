@@ -6,8 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aura_chain_sdk::cell::connector::KEYS_FOR;
+use aura_chain_sdk::proto::aura::keys::v1::Withheld;
 use aura_connector::held::{Held, Keys, NotKept, Older};
-use common::{Hands, SENT, part};
+use aura_connector::part::Part;
+use buffa::Message as _;
+use common::{Hands, SENT, content, list, owner, part, secrets};
 
 fn issued_at(keys: &Keys) -> Option<u64> {
     match keys {
@@ -93,6 +96,42 @@ async fn a_newer_delivery_replaces_the_keys_and_an_older_one_does_not() {
         matches!(held.now(), Keys::Expired),
         "expired keys were not called back"
     );
+}
+
+/// Odebrana rola: następna dostawa ma zasób w `withheld`, więc jego klucz znika od razu, nie po terminie, a
+/// reszta usługi działa dalej (FW-333).
+#[tokio::test(start_paused = true)]
+async fn a_role_taken_back_takes_the_key_of_its_resource_at_once() {
+    let held = held(&Hands::at(SENT));
+    held.keep(part(SENT)).unwrap();
+    let Keys::Held(before) = held.now() else {
+        panic!("{held:?}");
+    };
+    assert!(before.keys.resource(11).is_some() && before.keys.withheld(11).is_none());
+    drop(before);
+
+    let mut taken_back = secrets(&content(), SENT + 60);
+    taken_back.resource_keys.clear();
+    taken_back.withheld.insert(
+        0,
+        Withheld {
+            resource: 11,
+            reason: "role".to_owned(),
+            ..Default::default()
+        },
+    );
+    let next = Part::new(
+        &taken_back.encode_to_vec(),
+        &list().encode(),
+        SENT + 60,
+        owner(),
+    );
+    held.keep(next.unwrap()).unwrap();
+    let Keys::Held(after) = held.now() else {
+        panic!("{held:?}");
+    };
+    assert!(after.keys.resource(11).is_none());
+    assert_eq!(after.keys.withheld(11), Some("role"));
 }
 
 /// Ta sama dostawa podana drugi raz, a także nowsza dostawa z zegarem w tyle, nie przedłużają terminu.
