@@ -40,6 +40,8 @@ async fn the_keys_end_at_their_term_with_a_stopped_clock() {
 
     tokio::time::sleep(Duration::from_millis(1)).await;
     assert!(matches!(held.now(), Keys::Expired));
+    // Ta sama sekunda kończy też dostawę, która przychodzi od nowa.
+    assert_eq!(held.keep(part(SENT)), Err(NotKept::Expired));
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(
         matches!(*kept.borrow(), Keys::Expired),
