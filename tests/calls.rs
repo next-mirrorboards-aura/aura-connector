@@ -4,7 +4,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aura_chain_sdk::cell::connector::KEYS_FOR;
 use aura_connector::calls::{CONNECTIONS, HOST, serve};
@@ -236,4 +236,39 @@ async fn another_user_gets_no_answer() {
         .await
         .expect("the connection ends");
     assert!(got.is_empty());
+}
+
+/// Połączenie, które milczy pięć sekund, kończy się samo: na początku, w połowie nagłówków i między
+/// żądaniami. Bez tego program trzyma miejsca, z których nie korzysta.
+#[tokio::test]
+async fn a_silent_connection_ends_after_five_seconds() {
+    let connector = connector(|me| me);
+    let whole = call("files", "");
+    let silent = [
+        ("from the start", ""),
+        ("in the headers", &whole[..whole.len() - 2]),
+        ("after an answer", whole.as_str()),
+    ];
+    let ends = silent.map(|(name, request)| {
+        let path = connector.path.clone();
+        async move {
+            let mut stream = UnixStream::connect(&path).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            if request.ends_with("\r\n\r\n") {
+                assert_eq!(answer(&mut stream).await.1, "not_ready");
+            }
+            let since = Instant::now();
+            let mut rest = Vec::new();
+            let ended =
+                tokio::time::timeout(Duration::from_secs(12), stream.read_to_end(&mut rest)).await;
+            assert!(ended.is_ok(), "{name}: open after {:?}", since.elapsed());
+            assert!(
+                since.elapsed() > Duration::from_secs(4),
+                "{name}: {:?}",
+                since.elapsed()
+            );
+        }
+    });
+    let [start, headers, answered] = ends;
+    tokio::join!(start, headers, answered);
 }
