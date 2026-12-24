@@ -53,6 +53,8 @@ pub enum Refusal {
     NotReady(&'static str),
     /// Usługa kluczy nie wydała kluczy zasobu tego połączenia, z tego powodu.
     Withheld(String),
+    /// Wywołanie jest na liście, ale ta wersja łącznika żadnego nie wysyła.
+    NotSending,
     /// Brak miejsca na kolejne połączenie.
     Busy,
 }
@@ -67,6 +69,7 @@ impl Refusal {
             Self::NotListed => "not_listed",
             Self::NotReady(_) => "not_ready",
             Self::Withheld(_) => "withheld",
+            Self::NotSending => "not_sending",
             Self::Busy => "busy",
         }
     }
@@ -79,6 +82,7 @@ impl Refusal {
             }
             Self::NotListed | Self::Withheld(_) => (StatusCode::FORBIDDEN, "permission_denied"),
             Self::NotReady(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+            Self::NotSending => (StatusCode::NOT_IMPLEMENTED, "unimplemented"),
             Self::Busy => (StatusCode::TOO_MANY_REQUESTS, "resource_exhausted"),
         }
     }
@@ -94,6 +98,10 @@ impl Refusal {
             }
             Self::Withheld(reason) => {
                 format!("the key service gave no keys of the resource: {reason}")
+            }
+            Self::NotSending => {
+                "the connector of this cell cannot send calls yet; nothing was sent, and the called service has no fault in it"
+                    .to_owned()
             }
             Self::Busy => format!("the program has {CONNECTIONS} connections open already"),
         }
@@ -170,7 +178,7 @@ fn judge<B>(request: &Request<B>, keys: &Keys) -> Refusal {
         Keys::Expired => Refusal::NotReady("keys_expired: the keys of this service have expired"),
         Keys::Held(part) => listed(part, name, request.uri().path())
             .err()
-            .unwrap_or(Refusal::NotReady("this connector sends no calls yet")),
+            .unwrap_or(Refusal::NotSending),
     }
 }
 

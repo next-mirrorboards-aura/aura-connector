@@ -159,10 +159,25 @@ async fn the_list_and_the_keys_decide_in_their_order() {
         (call("Files", ""), 403, "not_listed", "permission_denied"),
         (other_method, 403, "not_listed", "permission_denied"),
         (call("closed", ""), 403, "withheld", "the resource: role"),
-        (call("files", ""), 503, "not_ready", "sends no calls yet"),
+        (
+            call("files", ""),
+            501,
+            "not_sending",
+            "cannot send calls yet",
+        ),
         // Bez klucza to nie odmowa: takie wywołanie idzie dalej jak każde inne.
-        (call("plain", ""), 503, "not_ready", "sends no calls yet"),
-        (call("whole", ""), 503, "not_ready", "sends no calls yet"),
+        (
+            call("plain", ""),
+            501,
+            "not_sending",
+            "cannot send calls yet",
+        ),
+        (
+            call("whole", ""),
+            501,
+            "not_sending",
+            "cannot send calls yet",
+        ),
     ] {
         let got = ask(&connector.path, &request).await;
         assert_eq!((got.0, got.1.as_str()), (status, refusal), "{}", got.2);
