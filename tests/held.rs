@@ -1,0 +1,112 @@
+//! Termin kluczy (FW-333) na zatrzymanym zegarze.
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use aura_chain_sdk::cell::connector::KEYS_FOR;
+use aura_connector::held::{Held, Keys, NotKept, Older};
+use common::{Hands, SENT, part};
+
+fn issued_at(keys: &Keys) -> Option<u64> {
+    match keys {
+        Keys::Held(part) => Some(part.issued_at),
+        Keys::Awaiting | Keys::Expired => None,
+    }
+}
+
+/// Klucze z zadaniem, które pilnuje ich terminu.
+fn held(hands: &Hands) -> Arc<Held> {
+    let held = Arc::new(Held::new(hands.clock()));
+    let watched = Arc::clone(&held);
+    tokio::spawn(async move { watched.expire().await });
+    held
+}
+
+/// Zegar maszyny stoi, a klucze i tak kończą się po siedmiu dniach od podpisu, w tej sekundzie.
+#[tokio::test(start_paused = true)]
+async fn the_keys_end_at_their_term_with_a_stopped_clock() {
+    let held = held(&Hands::at(SENT));
+    let kept = held.keys();
+    held.keep(part(SENT)).unwrap();
+    tokio::time::sleep(Duration::from_secs(KEYS_FOR - 1)).await;
+    assert_eq!(issued_at(&held.now()), Some(SENT));
+    tokio::time::sleep(Duration::from_millis(999)).await;
+    assert_eq!(issued_at(&held.now()), Some(SENT));
+
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert!(matches!(held.now(), Keys::Expired));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(
+        matches!(*kept.borrow(), Keys::Expired),
+        "the keys stay in memory"
+    );
+}
+
+/// Zegar cofnięty o rok nie przedłuża terminu, a przestawiony za termin kończy klucze od razu.
+#[tokio::test(start_paused = true)]
+async fn a_moved_clock_never_gives_more_time() {
+    let hands = Hands::at(SENT);
+    let held = held(&hands);
+    let kept = held.keys();
+    held.keep(part(SENT)).unwrap();
+    hands.set(SENT - 31_536_000);
+    tokio::time::sleep(Duration::from_secs(KEYS_FOR)).await;
+    assert!(matches!(held.now(), Keys::Expired));
+
+    hands.set(SENT + KEYS_FOR);
+    held.keep(part(SENT + KEYS_FOR)).unwrap();
+    tokio::task::yield_now().await;
+    hands.set(SENT + 2 * KEYS_FOR);
+    assert!(matches!(held.now(), Keys::Expired));
+    // Skok zegara nikogo nie budzi: pamięć czyści najbliższe spojrzenie.
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    assert!(matches!(*kept.borrow(), Keys::Expired));
+}
+
+/// Odświeżenie zastępuje klucze i zaczyna termin od nowa; starsza dostawa i dostawa po terminie nic nie zmieniają.
+#[tokio::test(start_paused = true)]
+async fn a_newer_delivery_replaces_the_keys_and_an_older_one_does_not() {
+    let hands = Hands::at(SENT);
+    let held = held(&hands);
+    held.keep(part(SENT)).unwrap();
+    tokio::time::sleep(Duration::from_secs(KEYS_FOR - 60)).await;
+    held.keep(part(SENT + KEYS_FOR - 60)).unwrap();
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(issued_at(&held.now()), Some(SENT + KEYS_FOR - 60));
+
+    assert_eq!(held.keep(part(SENT)), Err(NotKept::Older(Older)));
+    assert_eq!(issued_at(&held.now()), Some(SENT + KEYS_FOR - 60));
+    // Starsza zostaje starsza także po odwołaniu kluczy, a ta sama wraca.
+    held.forget();
+    assert!(matches!(held.now(), Keys::Awaiting));
+    assert_eq!(held.keep(part(SENT)), Err(NotKept::Older(Older)));
+    held.keep(part(SENT + KEYS_FOR - 60)).unwrap();
+
+    tokio::time::sleep(Duration::from_secs(KEYS_FOR)).await;
+    assert!(matches!(held.now(), Keys::Expired));
+    assert_eq!(held.keep(part(SENT + KEYS_FOR - 60)), Err(NotKept::Expired));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    held.forget();
+    assert!(
+        matches!(held.now(), Keys::Expired),
+        "expired keys were not called back"
+    );
+}
+
+/// Ta sama dostawa podana drugi raz, a także nowsza dostawa z zegarem w tyle, nie przedłużają terminu.
+#[tokio::test(start_paused = true)]
+async fn the_same_delivery_again_gives_no_more_time() {
+    let held = held(&Hands::at(SENT));
+    held.keep(part(SENT)).unwrap();
+    tokio::time::sleep(Duration::from_secs(KEYS_FOR - 60)).await;
+    held.keep(part(SENT)).unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(matches!(held.now(), Keys::Expired));
+
+    // Policzony czas to już koniec terminu, więc dostawa podpisana minutę po pierwszej ma tylko minutę.
+    held.keep(part(SENT + 60)).unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(matches!(held.now(), Keys::Expired));
+}
