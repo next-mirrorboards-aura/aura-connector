@@ -27,7 +27,7 @@ use crate::socket::{PAUSE, accept};
 pub const MOST_FRAME_BYTES: usize = MOST_SECRET_BYTES + MOST_LIST_BYTES + 4 * 1024;
 
 /// Najdłużej tyle druga strona łącza bierze wiadomość albo na nią odpowiada.
-const PATIENCE: Duration = Duration::from_secs(5);
+pub const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Co łącznik mówi o sobie na łączu.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -156,10 +156,10 @@ async fn take(stream: &mut UnixStream, held: &Held) -> io::Error {
                     let issued_at = part.issued_at;
                     match held.keep(part) {
                         Ok(()) => issued_at,
-                        Err(why) => return refused(held, &why),
+                        Err(why) => return refused(&why),
                     }
                 }
-                Err(why) => return refused(held, &why),
+                Err(why) => return refused(&why),
             },
         };
         let answered = tokio::time::timeout(PATIENCE, stream.write_all(&issued_at.to_be_bytes()))
@@ -171,9 +171,9 @@ async fn take(stream: &mut UnixStream, held: &Held) -> io::Error {
     }
 }
 
-/// Część, której łącznik nie bierze, zabiera mu też poprzednią: komórka ją już zastąpiła.
-fn refused(held: &Held, why: &dyn std::fmt::Display) -> io::Error {
-    held.forget();
+/// Część, której łącznik nie bierze, kończy łącze, więc zabiera mu też poprzednią ([`follow`]): komórka
+/// ją już zastąpiła.
+fn refused(why: &dyn std::fmt::Display) -> io::Error {
     tracing::error!(%why, "the connector refused its keys");
     io::Error::new(io::ErrorKind::InvalidData, why.to_string())
 }
