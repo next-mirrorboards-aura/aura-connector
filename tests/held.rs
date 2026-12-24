@@ -150,6 +150,35 @@ async fn deliveries_within_a_second_do_not_stop_the_time() {
     assert!(matches!(held.now(), Keys::Expired));
 }
 
+/// Dostawy w czasie, gdy inny wątek pilnuje terminu, nie blokują się z nim nawzajem.
+#[test]
+fn deliveries_beside_the_watch_of_the_term_do_not_wait_for_each_other() {
+    // Wolny zegar rozciąga chwilę, w której obie strony trzymają swoje blokady.
+    let slow = || {
+        std::thread::sleep(Duration::from_millis(5));
+        SENT
+    };
+    let held = Arc::new(Held::new(Arc::new(slow) as _));
+    let watched = Arc::clone(&held);
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async { watched.expire().await });
+    });
+    // Gotowe przed pętlą: dostawy mają iść jedna za drugą, bez przerwy na ich podpisanie.
+    let parts: Vec<Part> = (0..200).map(|after| part(SENT + after)).collect();
+    let (done, end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for part in parts {
+            held.keep(part).unwrap();
+        }
+        done.send(()).unwrap();
+    });
+    end.recv_timeout(Duration::from_secs(30)).unwrap();
+}
+
 /// Ta sama dostawa podana drugi raz, a także nowsza dostawa z zegarem w tyle, nie przedłużają terminu.
 #[tokio::test(start_paused = true)]
 async fn the_same_delivery_again_gives_no_more_time() {
