@@ -2,7 +2,8 @@
 //! ([`CONNECTION_HEADER`]) zwykłym wywołaniem Connect po HTTP/1.1.
 //!
 //! Każda odmowa łącznika ma [`REFUSAL_HEADER`] i znaczy „nic nie wysłano”. Kolejność sprawdzeń jest stała:
-//! kształt żądania, host, brak `Origin`, klucze, lista. Do żadnej z nich łącznik nie czyta ciała.
+//! kształt żądania, host, brak `Origin`, klucze, lista. Do żadnej z nich łącznik nie czyta ciała. Żądanie,
+//! które nie jest poprawnym HTTP/1.1, kończy sam serwer HTTP: `400` albo `431` bez tego nagłówka.
 
 use std::convert::Infallible;
 use std::sync::Arc;

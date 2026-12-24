@@ -66,8 +66,8 @@ pub struct Held {
 #[derive(Debug, Clone, Copy)]
 struct Newest {
     issued_at: u64,
-    /// Policzony czas w chwili `taken`, w sekundach Unix.
-    time: u64,
+    /// Policzony czas w chwili `taken`, od początku ery Unix.
+    time: Duration,
     taken: Instant,
 }
 
@@ -111,10 +111,11 @@ impl Held {
         if part.keys.expires_at() <= self.at(*newest) {
             return Err(NotKept::Expired);
         }
+        let taken = Instant::now();
         *newest = Some(Newest {
             issued_at: part.issued_at,
-            time: counted(*newest).max(part.issued_at),
-            taken: Instant::now(),
+            time: counted(*newest, taken).max(Duration::from_secs(part.issued_at)),
+            taken,
         });
         self.keys.send_replace(Keys::Held(Arc::new(part)));
         Ok(())
@@ -135,11 +136,12 @@ impl Held {
     pub async fn expire(&self) -> std::convert::Infallible {
         let mut keys = self.keys.subscribe();
         loop {
-            let left = match &*keys.borrow_and_update() {
-                Keys::Held(part) => Some(part.keys.expires_at().saturating_sub(self.time())),
+            // Czas czyta się po puszczeniu kanału: `keep` bierze obie blokady w odwrotnej kolejności.
+            let expires_at = match &*keys.borrow_and_update() {
+                Keys::Held(part) => Some(part.keys.expires_at()),
                 Keys::Awaiting | Keys::Expired => None,
             };
-            match left {
+            match expires_at.map(|end| end.saturating_sub(self.time())) {
                 Some(0) => {
                     // Nowa część mogła przyjść po odczycie: termin sprawdza się pod blokadą kanału.
                     let time = self.time();
@@ -174,13 +176,13 @@ impl Held {
     }
 
     fn at(&self, newest: Option<Newest>) -> u64 {
-        (self.clock)().max(counted(newest))
+        (self.clock)().max(counted(newest, Instant::now()).as_secs())
     }
 }
 
-/// Czas policzony od dostaw; bez dostawy zero.
-fn counted(newest: Option<Newest>) -> u64 {
-    newest.map_or(0, |newest| {
-        newest.time.saturating_add(newest.taken.elapsed().as_secs())
+/// Czas policzony od dostaw do chwili `now`; bez dostawy zero.
+fn counted(newest: Option<Newest>, now: Instant) -> Duration {
+    newest.map_or(Duration::ZERO, |newest| {
+        newest.time.saturating_add(now - newest.taken)
     })
 }

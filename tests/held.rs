@@ -136,6 +136,20 @@ async fn a_role_taken_back_takes_the_key_of_its_resource_at_once() {
     assert_eq!(after.keys.withheld(11), Some("role"));
 }
 
+/// Dostawy częstsze niż co sekundę też nie zatrzymują policzonego czasu.
+#[tokio::test(start_paused = true)]
+async fn deliveries_within_a_second_do_not_stop_the_time() {
+    let held = held(&Hands::at(SENT));
+    held.keep(part(SENT)).unwrap();
+    tokio::time::sleep(Duration::from_secs(KEYS_FOR - 60)).await;
+    // Minuta i ułamek w krótszych krokach: liczone w pełnych sekundach, nie minęłyby wcale.
+    for _ in 0..61 {
+        held.keep(part(SENT)).unwrap();
+        tokio::time::sleep(Duration::from_millis(990)).await;
+    }
+    assert!(matches!(held.now(), Keys::Expired));
+}
+
 /// Ta sama dostawa podana drugi raz, a także nowsza dostawa z zegarem w tyle, nie przedłużają terminu.
 #[tokio::test(start_paused = true)]
 async fn the_same_delivery_again_gives_no_more_time() {

@@ -41,7 +41,8 @@ Content-Length: 12
 
 `Aura-Connection` to nazwa połączenia z listy. Bez strumieni, kompresji, trailerów i parametrów w ścieżce.
 
-Każda odmowa łącznika ma nagłówek `Aura-Connect-Refusal` i znaczy, że nic nie zostało wysłane:
+Każda odmowa łącznika ma nagłówek `Aura-Connect-Refusal` i znaczy, że nic nie zostało wysłane. Żądanie, które
+nie jest poprawnym HTTP/1.1, dostaje samo `400` albo `431` bez tego nagłówka:
 
 | Odmowa | Status | Kiedy |
 |---|---|---|
